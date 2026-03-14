@@ -1,0 +1,13 @@
+【API 配置】（也可参考Datawhale中这个https://github.com/datawhalechina/hello-agents/blob/main/Extra-Chapter/Extra07-%E7%8E%AF%E5%A2%83%E9%85%8D%E7%BD%AE.md）
+deeepseek（视频中使用）	https://www.deepseek.com/                        	充值
+通义千问			https://dashscope.aliyuncs.com/ 		有免费版（Qwen）
+智谱 AI			https://open.bigmodel.cn/			免费版（ZhipuAI）
+OpenAI（ChatGPT 3.5/4）	https://platform.openai.com/			充值
+Anthropic（Claude 3）	https://console.anthropic.com/		充值
+ 百度文心一言（ERNIE）	https://console.bce.baidu.com/qianfan/ 	充值
+- - - - - - - - - - - - - - - - -  - - - - -- - - - - - - - - - - -
+【替换稳定搜索后端】
+（推荐 Tavily）访问 Tavily 官网：https://tavily.com/ 	可获取免费 API Key（无需付费，初始额度足够测试）
+SearXNG（本地部署，无 API Key，完全免费，无需外部注册）		https://github.com/searxng/searxng
+秘塔 AI 搜索（免费，通用 HTTP 调用）				https://metaso.cn/
+Perplexity	（免费基础版 + 需魔法 + API Key 获取）			https://www.perplexity.ai/
