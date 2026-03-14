@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from config import Configuration, SearchAPI
 from agent import DeepResearchAgent
+from models import TodoItem
 
 # 添加控制台日志处理程序
 logger.add(
@@ -43,6 +44,23 @@ class ResearchRequest(BaseModel):
     )
 
 
+class PlannedTaskPayload(BaseModel):
+    """Editable research plan item submitted by the client."""
+
+    title: str = Field(..., description="Short task title")
+    intent: str = Field(default="", description="What the task should answer")
+    query: str = Field(default="", description="Search query used during execution")
+
+
+class ResearchExecuteRequest(ResearchRequest):
+    """Payload for executing a confirmed plan."""
+
+    todo_items: list[PlannedTaskPayload] = Field(
+        default_factory=list,
+        description="Optional confirmed task plan supplied by the user",
+    )
+
+
 class ResearchResponse(BaseModel):
     """HTTP response containing the generated report and structured tasks."""
 
@@ -52,6 +70,16 @@ class ResearchResponse(BaseModel):
     todo_items: list[dict[str, Any]] = Field(
         default_factory=list,
         description="Structured TODO items with summaries and sources",
+    )
+
+
+class ResearchPlanResponse(BaseModel):
+    """HTTP response containing an editable plan draft."""
+
+    topic: str = Field(..., description="Research topic supplied by the user")
+    todo_items: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Structured TODO items ready for user review and editing",
     )
 
 
@@ -73,6 +101,43 @@ def _build_config(payload: ResearchRequest) -> Configuration:
         overrides["search_api"] = payload.search_api
 
     return Configuration.from_env(overrides=overrides)
+
+
+def _serialize_todo_item(item: TodoItem) -> dict[str, Any]:
+    return {
+        "id": item.id,
+        "title": item.title,
+        "intent": item.intent,
+        "query": item.query,
+        "status": item.status,
+        "summary": item.summary,
+        "sources_summary": item.sources_summary,
+        "note_id": item.note_id,
+        "note_path": item.note_path,
+    }
+
+
+def _to_todo_items(
+    payload_items: list[PlannedTaskPayload],
+    topic: str,
+) -> list[TodoItem]:
+    todo_items: list[TodoItem] = []
+
+    for index, item in enumerate(payload_items, start=1):
+        title = item.title.strip() or f"Task {index}"
+        intent = item.intent.strip() or "Explore a key angle of the research topic"
+        query = item.query.strip() or topic
+
+        todo_items.append(
+            TodoItem(
+                id=index,
+                title=title,
+                intent=intent,
+                query=query,
+            )
+        )
+
+    return todo_items
 
 
 def create_app() -> FastAPI:
@@ -115,48 +180,57 @@ def create_app() -> FastAPI:
     def health_check() -> Dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/research", response_model=ResearchResponse)
-    def run_research(payload: ResearchRequest) -> ResearchResponse:
+    @app.post("/research/plan", response_model=ResearchPlanResponse)
+    def plan_research(payload: ResearchRequest) -> ResearchPlanResponse:
         try:
             config = _build_config(payload)
             agent = DeepResearchAgent(config=config)
-            result = agent.run(payload.topic)
+            todo_items = agent.plan(payload.topic)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:  # pragma: no cover - defensive guardrail
+            raise HTTPException(status_code=500, detail="Research planning failed") from exc
+
+        return ResearchPlanResponse(
+            topic=payload.topic,
+            todo_items=[_serialize_todo_item(item) for item in todo_items],
+        )
+
+    @app.post("/research", response_model=ResearchResponse)
+    def run_research(payload: ResearchExecuteRequest) -> ResearchResponse:
+        try:
+            config = _build_config(payload)
+            agent = DeepResearchAgent(config=config)
+            confirmed_plan = _to_todo_items(payload.todo_items, payload.topic)
+            result = agent.run(
+                payload.topic,
+                todo_items=confirmed_plan if confirmed_plan else None,
+            )
         except ValueError as exc:  # Likely due to unsupported configuration
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:  # pragma: no cover - defensive guardrail
             raise HTTPException(status_code=500, detail="Research failed") from exc
 
-        todo_payload = [
-            {
-                "id": item.id,
-                "title": item.title,
-                "intent": item.intent,
-                "query": item.query,
-                "status": item.status,
-                "summary": item.summary,
-                "sources_summary": item.sources_summary,
-                "note_id": item.note_id,
-                "note_path": item.note_path,
-            }
-            for item in result.todo_items
-        ]
-
         return ResearchResponse(
             report_markdown=(result.report_markdown or result.running_summary or ""),
-            todo_items=todo_payload,
+            todo_items=[_serialize_todo_item(item) for item in result.todo_items],
         )
 
     @app.post("/research/stream")
-    def stream_research(payload: ResearchRequest) -> StreamingResponse:
+    def stream_research(payload: ResearchExecuteRequest) -> StreamingResponse:
         try:
             config = _build_config(payload)
             agent = DeepResearchAgent(config=config)
+            confirmed_plan = _to_todo_items(payload.todo_items, payload.topic)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         def event_iterator() -> Iterator[str]:
             try:
-                for event in agent.run_stream(payload.topic):
+                for event in agent.run_stream(
+                    payload.topic,
+                    todo_items=confirmed_plan if confirmed_plan else None,
+                ):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
             except Exception as exc:  # pragma: no cover - defensive guardrail
                 logger.exception("Streaming research failed")

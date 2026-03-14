@@ -125,42 +125,38 @@ class DeepResearchAgent:
         self._tool_event_sink_enabled = sink is not None
         self._tool_tracker.set_event_sink(sink)
 
-    def run(self, topic: str) -> SummaryStateOutput:
+    def plan(self, topic: str) -> list[TodoItem]:
+        """Generate an editable research plan without executing it."""
+        state = SummaryState(research_topic=topic)
+        return self._prepare_todo_items(state)
+
+    def run(
+        self,
+        topic: str,
+        todo_items: list[TodoItem] | None = None,
+    ) -> SummaryStateOutput:
         """Execute the research workflow and return the final report."""
         state = SummaryState(research_topic=topic)
-        state.todo_items = self.planner.plan_todo_list(state)
-        self._drain_tool_events(state)
-
-        if not state.todo_items:
-            logger.info("No TODO items generated; falling back to single task")
-            state.todo_items = [self.planner.create_fallback_task(state)]
+        self._prepare_todo_items(state, todo_items)
 
         for task in state.todo_items:
             self._execute_task(state, task, emit_stream=False)
 
-        report = self.reporting.generate_report(state)
-        self._drain_tool_events(state)
-        state.structured_report = report
-        state.running_summary = report
-        self._persist_final_report(state, report)
+        return self._finalize_run(state)
 
-        return SummaryStateOutput(
-            running_summary=report,
-            report_markdown=report,
-            todo_items=state.todo_items,
-        )
-
-    def run_stream(self, topic: str) -> Iterator[dict[str, Any]]:
+    def run_stream(
+        self,
+        topic: str,
+        todo_items: list[TodoItem] | None = None,
+    ) -> Iterator[dict[str, Any]]:
         """Execute the workflow yielding incremental progress events."""
         state = SummaryState(research_topic=topic)
         logger.debug("Starting streaming research: topic=%s", topic)
         yield {"type": "status", "message": "初始化研究流程"}
 
-        state.todo_items = self.planner.plan_todo_list(state)
+        self._prepare_todo_items(state, todo_items)
         for event in self._drain_tool_events(state, step=0):
             yield event
-        if not state.todo_items:
-            state.todo_items = [self.planner.create_fallback_task(state)]
 
         channel_map: dict[int, dict[str, Any]] = {}
         for index, task in enumerate(state.todo_items, start=1):
@@ -289,6 +285,72 @@ class DeepResearchAgent:
     # ------------------------------------------------------------------
     # Execution helpers
     # ------------------------------------------------------------------
+    def _prepare_todo_items(
+        self,
+        state: SummaryState,
+        todo_items: list[TodoItem] | None = None,
+    ) -> list[TodoItem]:
+        """Populate state.todo_items from planner output or a confirmed draft."""
+        if todo_items is None:
+            planned_items = self.planner.plan_todo_list(state)
+            self._drain_tool_events(state)
+
+            if not planned_items:
+                logger.info("No TODO items generated; falling back to single task")
+                planned_items = [self.planner.create_fallback_task(state)]
+        else:
+            planned_items = todo_items
+            self._drain_tool_events(state)
+
+        state.todo_items = self._normalize_todo_items(
+            state.research_topic,
+            planned_items,
+        )
+        return state.todo_items
+
+    def _normalize_todo_items(
+        self,
+        topic: str,
+        todo_items: list[TodoItem],
+    ) -> list[TodoItem]:
+        """Reset client-supplied plan items into a clean executable task list."""
+        normalized: list[TodoItem] = []
+
+        for index, item in enumerate(todo_items, start=1):
+            title = (item.title or "").strip() or f"浠诲姟{index}"
+            intent = (item.intent or "").strip() or "鎺㈢储涓庝富棰樼浉鍏崇殑鍏抽敭淇℃伅"
+            query = (item.query or "").strip() or topic
+
+            normalized.append(
+                TodoItem(
+                    id=index,
+                    title=title,
+                    intent=intent,
+                    query=query,
+                    status="pending",
+                )
+            )
+
+        if not normalized:
+            fallback_state = SummaryState(research_topic=topic)
+            normalized.append(self.planner.create_fallback_task(fallback_state))
+
+        return normalized
+
+    def _finalize_run(self, state: SummaryState) -> SummaryStateOutput:
+        """Generate, persist, and return the final report payload."""
+        report = self.reporting.generate_report(state)
+        self._drain_tool_events(state)
+        state.structured_report = report
+        state.running_summary = report
+        self._persist_final_report(state, report)
+
+        return SummaryStateOutput(
+            running_summary=report,
+            report_markdown=report,
+            todo_items=state.todo_items,
+        )
+
     def _execute_task(
         self,
         state: SummaryState,

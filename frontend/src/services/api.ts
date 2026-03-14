@@ -4,6 +4,13 @@ const baseURL =
 export interface ResearchRequest {
   topic: string;
   search_api?: string;
+  todo_items?: PlannedTaskPayload[];
+}
+
+export interface PlannedTaskPayload {
+  title: string;
+  intent: string;
+  query: string;
 }
 
 export interface ResearchStreamEvent {
@@ -26,6 +33,29 @@ export interface HistoryDetail {
   report_markdown?: string;
   todo_items: any[];
   tool_calls: any[];
+}
+
+export async function generateResearchPlan(
+  payload: ResearchRequest,
+  options: StreamOptions = {}
+): Promise<{ topic: string; todo_items: PlannedTaskPayload[] }> {
+  const response = await fetch(`${baseURL}/research/plan`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload),
+    signal: options.signal
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => "");
+    throw new Error(
+      errorText || `生成研究计划失败，状态码：${response.status}`
+    );
+  }
+
+  return await response.json();
 }
 
 export async function runResearchStream(

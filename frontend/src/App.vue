@@ -23,7 +23,7 @@
           </div>
         </header>
 
-        <form class="form" @submit.prevent="handleSubmit">
+        <form class="form" @submit.prevent="preparePlan">
           <label class="field">
             <span>研究主题</span>
             <textarea
@@ -51,10 +51,10 @@
           </section>
 
           <div class="form-actions">
-            <button class="submit" type="submit" :disabled="loading">
+            <button class="submit" type="submit" :disabled="isWorking">
               <span class="submit-label">
                 <svg
-                  v-if="loading"
+                  v-if="isWorking"
                   class="spinner"
                   viewBox="0 0 24 24"
                   aria-hidden="true"
@@ -65,15 +65,15 @@
               </span>
             </button>
             <button
-              v-if="loading"
+              v-if="isWorking"
               type="button"
               class="secondary-btn"
-              @click="cancelResearch"
+              @click="cancelCurrentWork"
             >
               取消研究
             </button>
             <button
-              v-if="!loading"
+              v-if="!isWorking"
               type="button"
               class="secondary-btn"
               @click="showHistory"
@@ -91,6 +91,9 @@
           </svg>
           {{ error }}
         </p>
+        <p v-else-if="planning" class="hint muted">
+          正在生成研究计划，稍后可以修改任务内容并确认执行。
+        </p>
         <p v-else-if="loading" class="hint muted">
           正在收集线索与证据，实时进展见右侧区域。
         </p>
@@ -102,7 +105,7 @@
       <!-- 左侧：研究信息 -->
       <aside class="sidebar">
         <div class="sidebar-header">
-          <button class="back-btn" @click="goBack" :disabled="loading">
+          <button class="back-btn" @click="goBack" :disabled="isWorking">
             <svg viewBox="0 0 24 24" width="20" height="20">
               <path d="M19 12H5M12 19l-7-7 7-7" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
@@ -177,7 +180,7 @@
       >
         <header class="status-bar">
           <div class="status-main">
-            <div class="status-chip" :class="{ active: loading }">
+            <div class="status-chip" :class="{ active: isWorking, planning: planDraftReady }">
               <span class="dot"></span>
               {{ loading ? "研究进行中" : "研究流程完成" }}
             </div>
@@ -187,13 +190,36 @@
             </span>
           </div>
           <div class="status-controls">
-            <button class="secondary-btn" @click="logsCollapsed = !logsCollapsed">
+            <button
+              v-if="planDraftReady"
+              class="secondary-btn"
+              type="button"
+              @click="addPlanTask"
+            >
+              新增任务
+            </button>
+            <button
+              v-if="planDraftReady"
+              class="submit submit-inline"
+              type="button"
+              @click="executePlan"
+            >
+              确认执行
+            </button>
+            <button
+              v-if="!planDraftReady"
+              class="secondary-btn"
+              @click="logsCollapsed = !logsCollapsed"
+            >
               {{ logsCollapsed ? "展开流程" : "收起流程" }}
             </button>
           </div>
         </header>
 
-        <div class="timeline-wrapper" v-show="!logsCollapsed && progressLogs.length">
+        <div
+          class="timeline-wrapper"
+          v-show="!planDraftReady && !logsCollapsed && progressLogs.length"
+        >
           <transition-group name="timeline" tag="ul" class="timeline">
             <li v-for="(log, index) in progressLogs" :key="`${log}-${index}`">
               <span class="timeline-node"></span>
@@ -211,16 +237,44 @@
                 :key="task.id"
                 :class="['task-item', { active: task.id === activeTaskId, completed: task.status === 'completed' }]"
               >
-                <button
-                  type="button"
-                  class="task-button"
-                  @click="activeTaskId = task.id"
-                >
-                  <span class="task-title">{{ task.title }}</span>
-                  <span class="task-status" :class="task.status">
-                    {{ formatTaskStatus(task.status) }}
-                  </span>
-                </button>
+                <div class="task-row">
+                  <button
+                    type="button"
+                    class="task-button"
+                    @click="activeTaskId = task.id"
+                  >
+                    <span class="task-title">{{ task.title }}</span>
+                    <span class="task-status" :class="task.status">
+                      {{ formatTaskStatus(task.status) }}
+                    </span>
+                  </button>
+                  <div v-if="planDraftReady" class="task-plan-actions">
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title="Move up"
+                      @click.stop="movePlanTask(task.id, -1)"
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn"
+                      title="Move down"
+                      @click.stop="movePlanTask(task.id, 1)"
+                    >
+                      Dn
+                    </button>
+                    <button
+                      type="button"
+                      class="icon-btn danger"
+                      title="Delete"
+                      @click.stop="removePlanTask(task.id)"
+                    >
+                      X
+                    </button>
+                  </div>
+                </div>
                 <p class="task-intent">{{ task.intent }}</p>
               </li>
             </ul>
@@ -260,6 +314,26 @@
                 </span>
               </div>
             </header>
+
+            <section v-if="planDraftReady" class="plan-editor">
+              <p class="muted">
+                这里是执行前的研究计划。你可以修改标题、意图和检索词，再点击“确认执行”。
+              </p>
+              <label class="field">
+                <span>任务标题</span>
+                <input v-model="currentTask.title" type="text" />
+              </label>
+              <label class="field">
+                <span>研究意图</span>
+                <textarea v-model="currentTask.intent" rows="4"></textarea>
+              </label>
+              <label class="field">
+                <span>检索查询</span>
+                <textarea v-model="currentTask.query" rows="4"></textarea>
+              </label>
+            </section>
+
+            <template v-else>
 
             <section v-if="currentTask && currentTask.notices.length" class="task-notices">
               <h4>系统提示</h4>
@@ -351,6 +425,7 @@
                 </li>
               </ul>
             </section>
+            </template>
           </article>
 
           <article class="task-detail" v-else>
@@ -376,11 +451,13 @@
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 
 import {
+  generateResearchPlan,
   runResearchStream,
   fetchHistoryList,
   fetchHistoryDetail,
   type ResearchStreamEvent,
-  type HistoryItem
+  type HistoryItem,
+  type PlannedTaskPayload
 } from "./services/api";
 
 interface SourceItem {
@@ -416,12 +493,26 @@ interface TodoTaskView {
   toolCalls: ToolCallLog[];
 }
 
+type TaskPayloadLike = Record<string, unknown> & {
+  id?: number | string;
+  title?: string;
+  intent?: string;
+  query?: string;
+  status?: string;
+  summary?: string;
+  sources_summary?: string;
+  notices?: unknown;
+  note_id?: string;
+  note_path?: string;
+};
+
 const form = reactive({
   topic: "",
   searchApi: ""
 });
 
 const loading = ref(false);
+const planning = ref(false);
 const error = ref("");
 const progressLogs = ref<string[]>([]);
 const logsCollapsed = ref(false);
@@ -433,6 +524,7 @@ const loadingHistory = ref(false);
 const todoTasks = ref<TodoTaskView[]>([]);
 const activeTaskId = ref<number | null>(null);
 const reportMarkdown = ref("");
+const planDraftReady = ref(false);
 
 const summaryHighlight = ref(false);
 const sourcesHighlight = ref(false);
@@ -459,6 +551,32 @@ const TASK_STATUS_LABEL: Record<string, string> = {
 function formatTaskStatus(status: string): string {
   return TASK_STATUS_LABEL[status] ?? status;
 }
+
+const isWorking = computed(() => planning.value || loading.value);
+const submitButtonLabel = computed(() => {
+  if (planning.value) {
+    return "生成计划中...";
+  }
+  if (isWorking.value) {
+    return "研究进行中...";
+  }
+  return "生成研究计划";
+});
+const statusLabel = computed(() => {
+  if (planDraftReady.value) {
+    return "计划待确认";
+  }
+  if (isWorking.value) {
+    return "研究进行中";
+  }
+  return "研究流程完成";
+});
+const statusMeta = computed(() => {
+  if (planDraftReady.value) {
+    return `待确认任务 ${todoTasks.value.length} 条`;
+  }
+  return `任务进度：${completedTasks.value} / ${totalTasks.value || todoTasks.value.length || 1} · 阶段记录 ${progressLogs.value.length} 条`;
+});
 
 const totalTasks = computed(() => todoTasks.value.length);
 const completedTasks = computed(() =>
@@ -679,12 +797,92 @@ function resetWorkflowState() {
   activeTaskId.value = null;
   reportMarkdown.value = "";
   progressLogs.value = [];
+  planDraftReady.value = false;
   summaryHighlight.value = false;
   sourcesHighlight.value = false;
   reportHighlight.value = false;
   toolHighlight.value = false;
   logsCollapsed.value = false;
   showHistoryList.value = false;
+}
+
+function createTaskView(
+  item: TaskPayloadLike,
+  index: number
+): TodoTaskView {
+  const rawId =
+    typeof item.id === "number"
+      ? item.id
+      : typeof item.id === "string"
+      ? Number(item.id)
+      : index + 1;
+  const id = Number.isFinite(rawId) ? Number(rawId) : index + 1;
+  const noteId =
+    typeof item.note_id === "string" && item.note_id.trim()
+      ? item.note_id.trim()
+      : null;
+  const notePath =
+    typeof item.note_path === "string" && item.note_path.trim()
+      ? item.note_path.trim()
+      : null;
+
+  return {
+    id,
+    title:
+      typeof item.title === "string" && item.title.trim()
+        ? item.title.trim()
+        : `任务${id}`,
+    intent:
+      typeof item.intent === "string" && item.intent.trim()
+        ? item.intent.trim()
+        : "探索与主题相关的关键信息",
+    query:
+      typeof item.query === "string" && item.query.trim()
+        ? item.query.trim()
+        : form.topic.trim(),
+    status:
+      typeof item.status === "string" && item.status.trim()
+        ? item.status.trim()
+        : "pending",
+    summary:
+      typeof item.summary === "string" ? item.summary : "",
+    sourcesSummary:
+      typeof item.sources_summary === "string" ? item.sources_summary : "",
+    sourceItems: parseSources(
+      typeof item.sources_summary === "string" ? item.sources_summary : ""
+    ),
+    notices: Array.isArray(item.notices)
+      ? item.notices.filter((value: unknown): value is string => typeof value === "string")
+      : [],
+    noteId,
+    notePath,
+    toolCalls: []
+  };
+}
+
+function setTaskList(items: TaskPayloadLike[]) {
+  todoTasks.value = items.map((item, index) => createTaskView(item, index));
+  activeTaskId.value = todoTasks.value.length ? todoTasks.value[0].id : null;
+}
+
+function createEmptyTask(): TodoTaskView {
+  const nextId =
+    todoTasks.value.reduce((maxId, task) => Math.max(maxId, task.id), 0) + 1;
+
+  return {
+    id: nextId,
+    title: `任务${nextId}`,
+    intent: "",
+    query: form.topic.trim(),
+    status: "pending",
+    summary: "",
+    sourcesSummary: "",
+    sourceItems: [],
+    notices: [],
+    noteId: null,
+    notePath: null,
+    toolCalls: []
+  };
 }
 
 function findTask(taskId: unknown): TodoTaskView | undefined {
@@ -711,6 +909,369 @@ function upsertTaskMetadata(task: TodoTaskView, payload: Record<string, unknown>
     task.query = payload.query.trim();
   }
 }
+
+function addPlanTask() {
+  const task = createEmptyTask();
+  todoTasks.value.push(task);
+  activeTaskId.value = task.id;
+}
+
+function removePlanTask(taskId: number) {
+  if (todoTasks.value.length <= 1) {
+    error.value = "研究计划至少需要保留一个任务";
+    return;
+  }
+
+  todoTasks.value = todoTasks.value.filter((task) => task.id !== taskId);
+  if (activeTaskId.value === taskId) {
+    activeTaskId.value = todoTasks.value[0]?.id ?? null;
+  }
+}
+
+function movePlanTask(taskId: number, direction: -1 | 1) {
+  const index = todoTasks.value.findIndex((task) => task.id === taskId);
+  if (index === -1) {
+    return;
+  }
+
+  const targetIndex = index + direction;
+  if (targetIndex < 0 || targetIndex >= todoTasks.value.length) {
+    return;
+  }
+
+  const updated = [...todoTasks.value];
+  const [task] = updated.splice(index, 1);
+  updated.splice(targetIndex, 0, task);
+  todoTasks.value = updated;
+}
+
+function buildPlanPayload(): PlannedTaskPayload[] {
+  return todoTasks.value.map((task, index) => ({
+    title: task.title.trim() || `任务${index + 1}`,
+    intent: task.intent.trim() || "探索与主题相关的关键信息",
+    query: task.query.trim() || form.topic.trim()
+  }));
+}
+
+function resetTasksForExecution(tasks: PlannedTaskPayload[]) {
+  setTaskList(
+    tasks.map((task, index) => ({
+      id: index + 1,
+      title: task.title,
+      intent: task.intent,
+      query: task.query,
+      status: "pending"
+    }))
+  );
+}
+
+const preparePlan = async () => {
+  if (!form.topic.trim()) {
+    error.value = "请输入研究主题";
+    return;
+  }
+
+  if (currentController) {
+    currentController.abort();
+    currentController = null;
+  }
+
+  planning.value = true;
+  error.value = "";
+  isExpanded.value = true;
+  resetWorkflowState();
+
+  const controller = new AbortController();
+  currentController = controller;
+
+  try {
+    const plan = await generateResearchPlan(
+      {
+        topic: form.topic.trim(),
+        search_api: form.searchApi || undefined
+      },
+      { signal: controller.signal }
+    );
+    const tasks = Array.isArray(plan.todo_items)
+      ? (plan.todo_items as unknown as TaskPayloadLike[])
+      : [];
+
+    setTaskList(tasks);
+    if (!todoTasks.value.length) {
+      addPlanTask();
+    }
+
+    planDraftReady.value = true;
+    progressLogs.value.push("已生成研究计划，请检查后确认执行");
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      progressLogs.value.push("已取消研究计划生成");
+    } else {
+      error.value = err instanceof Error ? err.message : "生成研究计划失败";
+    }
+  } finally {
+    planning.value = false;
+    if (currentController === controller) {
+      currentController = null;
+    }
+  }
+};
+
+const executePlan = async () => {
+  if (!form.topic.trim()) {
+    error.value = "请输入研究主题";
+    return;
+  }
+
+  const confirmedTasks = buildPlanPayload().filter(
+    (task) => task.title || task.intent || task.query
+  );
+  if (!confirmedTasks.length) {
+    error.value = "请至少保留一个可执行任务";
+    return;
+  }
+
+  if (currentController) {
+    currentController.abort();
+    currentController = null;
+  }
+
+  loading.value = true;
+  error.value = "";
+  planDraftReady.value = false;
+  reportMarkdown.value = "";
+  progressLogs.value = ["已确认研究计划，开始执行"];
+  logsCollapsed.value = false;
+  resetTasksForExecution(confirmedTasks);
+
+  const controller = new AbortController();
+  currentController = controller;
+
+  try {
+    await runResearchStream(
+      {
+        topic: form.topic.trim(),
+        search_api: form.searchApi || undefined,
+        todo_items: confirmedTasks
+      },
+      (event: ResearchStreamEvent) => {
+        if (event.type === "status") {
+          const message =
+            typeof event.message === "string" && event.message.trim()
+              ? event.message
+              : "流程状态已更新";
+          progressLogs.value.push(message);
+
+          const payload = event as Record<string, unknown>;
+          const task = findTask(payload.task_id);
+          if (task && message) {
+            task.notices.push(message);
+            applyNoteMetadata(task, payload);
+          }
+          return;
+        }
+
+        if (event.type === "todo_list") {
+          const tasks = Array.isArray(event.tasks)
+            ? (event.tasks as Record<string, unknown>[])
+            : [];
+
+          setTaskList(tasks);
+          if (todoTasks.value.length) {
+            progressLogs.value.push("已载入确认后的研究任务");
+          } else {
+            progressLogs.value.push("未收到任务清单，使用默认任务继续");
+          }
+          return;
+        }
+
+        if (event.type === "task_status") {
+          const payload = event as Record<string, unknown>;
+          const task = findTask(event.task_id);
+          if (!task) {
+            return;
+          }
+
+          upsertTaskMetadata(task, payload);
+          applyNoteMetadata(task, payload);
+          const status =
+            typeof event.status === "string" && event.status.trim()
+              ? event.status.trim()
+              : task.status;
+          task.status = status;
+
+          if (status === "in_progress") {
+            task.summary = "";
+            task.sourcesSummary = "";
+            task.sourceItems = [];
+            task.notices = [];
+            activeTaskId.value = task.id;
+            progressLogs.value.push(`开始执行任务：${task.title}`);
+          } else if (status === "completed") {
+            if (typeof event.summary === "string" && event.summary.trim()) {
+              task.summary = event.summary.trim();
+            }
+            if (
+              typeof event.sources_summary === "string" &&
+              event.sources_summary.trim()
+            ) {
+              task.sourcesSummary = event.sources_summary.trim();
+              task.sourceItems = parseSources(task.sourcesSummary);
+            }
+            progressLogs.value.push(`完成任务：${task.title}`);
+            if (activeTaskId.value === task.id) {
+              pulse(summaryHighlight);
+              pulse(sourcesHighlight);
+            }
+          } else if (status === "skipped") {
+            progressLogs.value.push(`任务跳过：${task.title}`);
+          }
+          return;
+        }
+
+        if (event.type === "sources") {
+          const payload = event as Record<string, unknown>;
+          const task = findTask(event.task_id);
+          if (!task) {
+            return;
+          }
+
+          const textCandidates = [
+            payload.latest_sources,
+            payload.sources_summary,
+            payload.raw_context
+          ];
+          const latestText = textCandidates
+            .map((value) => (typeof value === "string" ? value.trim() : ""))
+            .find((value) => value);
+
+          if (latestText) {
+            task.sourcesSummary = latestText;
+            task.sourceItems = parseSources(latestText);
+            if (activeTaskId.value === task.id) {
+              pulse(sourcesHighlight);
+            }
+            progressLogs.value.push(`已更新任务来源：${task.title}`);
+          }
+
+          if (typeof payload.backend === "string") {
+            progressLogs.value.push(`当前使用搜索后端：${payload.backend}`);
+          }
+
+          applyNoteMetadata(task, payload);
+          return;
+        }
+
+        if (event.type === "task_summary_chunk") {
+          const payload = event as Record<string, unknown>;
+          const task = findTask(event.task_id);
+          if (!task) {
+            return;
+          }
+          const chunk = typeof event.content === "string" ? event.content : "";
+          task.summary += chunk;
+          applyNoteMetadata(task, payload);
+          if (activeTaskId.value === task.id) {
+            pulse(summaryHighlight);
+          }
+          return;
+        }
+
+        if (event.type === "tool_call") {
+          const payload = event as Record<string, unknown>;
+          const eventId =
+            typeof payload.event_id === "number"
+              ? payload.event_id
+              : Date.now();
+          const agent =
+            typeof payload.agent === "string" && payload.agent.trim()
+              ? payload.agent.trim()
+              : "Agent";
+          const tool =
+            typeof payload.tool === "string" && payload.tool.trim()
+              ? payload.tool.trim()
+              : "tool";
+          const parameters = ensureRecord(payload.parameters);
+          const result =
+            typeof payload.result === "string" ? payload.result : "";
+          const noteId = extractOptionalString(payload.note_id);
+          const notePath = extractOptionalString(payload.note_path);
+
+          const task = findTask(payload.task_id);
+          if (task) {
+            task.toolCalls.push({
+              eventId,
+              agent,
+              tool,
+              parameters,
+              result,
+              noteId,
+              notePath,
+              timestamp: Date.now()
+            });
+            if (noteId) {
+              task.noteId = noteId;
+            }
+            if (notePath) {
+              task.notePath = notePath;
+            }
+            progressLogs.value.push(`${agent} 调用了 ${tool}（任务 ${task.id}）`);
+            if (activeTaskId.value === task.id) {
+              pulse(toolHighlight);
+            }
+          } else {
+            progressLogs.value.push(`${agent} 调用了 ${tool}`);
+          }
+          return;
+        }
+
+        if (event.type === "final_report") {
+          const report =
+            typeof event.report === "string" && event.report.trim()
+              ? event.report.trim()
+              : "";
+          reportMarkdown.value = report || "报告生成失败，未获得有效内容";
+          pulse(reportHighlight);
+          progressLogs.value.push("最终报告已生成");
+          return;
+        }
+
+        if (event.type === "error") {
+          const detail =
+            typeof event.detail === "string" && event.detail.trim()
+              ? event.detail
+              : "研究过程中发生错误";
+          error.value = detail;
+          progressLogs.value.push("研究失败，流程已停止");
+        }
+      },
+      { signal: controller.signal }
+    );
+
+    if (!reportMarkdown.value) {
+      reportMarkdown.value = "暂无生成的报告";
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      progressLogs.value.push("已取消当前研究任务");
+    } else {
+      error.value = err instanceof Error ? err.message : "请求失败";
+    }
+  } finally {
+    loading.value = false;
+    if (currentController === controller) {
+      currentController = null;
+    }
+  }
+};
+
+const cancelCurrentWork = () => {
+  if (!isWorking.value || !currentController) {
+    return;
+  }
+  progressLogs.value.push("正在尝试取消当前任务...");
+  currentController.abort();
+};
 
 const handleSubmit = async () => {
   if (!form.topic.trim()) {
@@ -1019,8 +1580,8 @@ const goBack = () => {
 };
 
 const startNewResearch = () => {
-  if (loading.value) {
-    cancelResearch();
+  if (isWorking.value) {
+    cancelCurrentWork();
   }
   resetWorkflowState();
   isExpanded.value = false;
@@ -1029,7 +1590,7 @@ const startNewResearch = () => {
 };
 
 const showHistory = async () => {
-  if (loading.value) return;
+  if (isWorking.value) return;
   resetWorkflowState();
   isExpanded.value = true;
   showHistoryList.value = true;
@@ -1363,6 +1924,12 @@ select:focus {
   box-shadow: 0 12px 28px rgba(37, 99, 235, 0.28);
 }
 
+.submit-inline {
+  min-width: auto;
+  padding: 10px 18px;
+  font-size: 14px;
+}
+
 .secondary-btn {
   padding: 10px 18px;
   border-radius: 14px;
@@ -1607,6 +2174,41 @@ select:focus {
   text-align: left;
 }
 
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.task-plan-actions {
+  display: flex;
+  gap: 6px;
+  padding: 10px 10px 0 0;
+}
+
+.icon-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.icon-btn:hover {
+  background: rgba(224, 231, 255, 0.6);
+  border-color: rgba(129, 140, 248, 0.42);
+  color: #312e81;
+}
+
+.icon-btn.danger:hover {
+  background: rgba(254, 226, 226, 0.9);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #b91c1c;
+}
+
 .task-title {
   font-weight: 600;
   font-size: 14px;
@@ -1661,6 +2263,33 @@ select:focus {
   flex-direction: column;
   gap: 18px;
   box-shadow: inset 0 0 0 1px rgba(226, 232, 240, 0.5);
+}
+
+.plan-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 18px;
+  background: rgba(248, 250, 252, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.plan-editor input,
+.plan-editor textarea {
+  width: 100%;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(255, 255, 255, 0.96);
+  padding: 12px 14px;
+  color: #1f2937;
+  font: inherit;
+  box-sizing: border-box;
+}
+
+.plan-editor textarea {
+  resize: vertical;
+  min-height: 96px;
 }
 
 .task-header {
