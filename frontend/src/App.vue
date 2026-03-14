@@ -2237,7 +2237,7 @@ select:focus {
 
 .tasks-section {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 1fr 2fr;
   gap: 20px;
   align-items: start;
 }
