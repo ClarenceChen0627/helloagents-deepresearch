@@ -72,6 +72,14 @@
             >
               取消研究
             </button>
+            <button
+              v-if="!loading"
+              type="button"
+              class="secondary-btn"
+              @click="showHistory"
+            >
+              📜 查看历史记录
+            </button>
           </div>
         </form>
 
@@ -133,10 +141,39 @@
         </div>
       </aside>
 
-      <!-- 右侧：研究结果 -->
+      <!-- 右侧：研究结果或者历史记录 -->
       <section
         class="panel panel-result"
-        v-if="todoTasks.length || reportMarkdown || progressLogs.length"
+        v-if="showHistoryList"
+      >
+        <header class="status-bar">
+          <div class="status-main">
+            <h2>📜 历史研究记录</h2>
+          </div>
+        </header>
+
+        <div class="history-list-container" style="flex: 1; overflow-y: auto; padding-top: 16px;">
+          <div v-if="loadingHistory" class="loading-state" style="text-align: center; color: #64748b;">
+            <p>正在加载历史记录...</p>
+          </div>
+          <div v-else-if="historyList.length === 0" class="empty-state" style="text-align: center; padding: 40px; color: #64748b;">
+            <p>暂无历史研究记录</p>
+          </div>
+          <ul v-else class="history-list" style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 12px;">
+            <li v-for="item in historyList" :key="item.id" class="history-item" style="background: rgba(255, 255, 255, 0.94); border: 1px solid rgba(148, 163, 184, 0.26); border-radius: 12px; padding: 16px; cursor: pointer; transition: all 0.2s;" @click="loadHistoryDetail(item.id)">
+              <h3 style="margin: 0 0 8px 0; font-size: 16px; color: #1e293b;">{{ item.title }}</h3>
+              <div style="font-size: 12px; color: #64748b; display: flex; justify-content: space-between;">
+                <span>ID: {{ item.id }}</span>
+                <span>{{ new Date(item.created_at || '').toLocaleString() }}</span>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section
+        class="panel panel-result"
+        v-else-if="todoTasks.length || reportMarkdown || progressLogs.length"
       >
         <header class="status-bar">
           <div class="status-main">
@@ -340,7 +377,10 @@ import { computed, onBeforeUnmount, reactive, ref } from "vue";
 
 import {
   runResearchStream,
-  type ResearchStreamEvent
+  fetchHistoryList,
+  fetchHistoryDetail,
+  type ResearchStreamEvent,
+  type HistoryItem
 } from "./services/api";
 
 interface SourceItem {
@@ -386,6 +426,9 @@ const error = ref("");
 const progressLogs = ref<string[]>([]);
 const logsCollapsed = ref(false);
 const isExpanded = ref(false);
+const showHistoryList = ref(false);
+const historyList = ref<HistoryItem[]>([]);
+const loadingHistory = ref(false);
 
 const todoTasks = ref<TodoTaskView[]>([]);
 const activeTaskId = ref<number | null>(null);
@@ -641,6 +684,7 @@ function resetWorkflowState() {
   reportHighlight.value = false;
   toolHighlight.value = false;
   logsCollapsed.value = false;
+  showHistoryList.value = false;
 }
 
 function findTask(taskId: unknown): TodoTaskView | undefined {
@@ -683,6 +727,7 @@ const handleSubmit = async () => {
   error.value = "";
   isExpanded.value = true;
   resetWorkflowState();
+  showHistoryList.value = false;
 
   const controller = new AbortController();
   currentController = controller;
@@ -981,6 +1026,65 @@ const startNewResearch = () => {
   isExpanded.value = false;
   form.topic = "";
   form.searchApi = "";
+};
+
+const showHistory = async () => {
+  if (loading.value) return;
+  resetWorkflowState();
+  isExpanded.value = true;
+  showHistoryList.value = true;
+  loadingHistory.value = true;
+  try {
+    historyList.value = await fetchHistoryList();
+  } catch (err) {
+    console.error("加载历史记录失败", err);
+    error.value = "加载历史记录失败";
+  } finally {
+    loadingHistory.value = false;
+  }
+};
+
+const loadHistoryDetail = async (id: string) => {
+  try {
+    loadingHistory.value = true;
+    const detail = await fetchHistoryDetail(id);
+    
+    // Restore UI state
+    resetWorkflowState();
+    isExpanded.value = true;
+    showHistoryList.value = false;
+    
+    form.topic = detail.topic || "历史研究查看";
+    reportMarkdown.value = detail.report_markdown || "";
+    
+    // Map tasks 
+    if (detail.todo_items && detail.todo_items.length > 0) {
+      todoTasks.value = detail.todo_items.map((item: any) => ({
+        id: item.id,
+        title: item.title || `任务${item.id}`,
+        intent: item.intent || "",
+        query: item.query || "",
+        status: item.status || "completed",
+        summary: item.summary || "",
+        sourcesSummary: item.sources_summary || "",
+        sourceItems: parseSources(item.sources_summary || ""),
+        notices: item.notices || [],
+        noteId: item.note_id || null,
+        notePath: item.note_path || null,
+        toolCalls: detail.tool_calls ? detail.tool_calls.filter((tc: any) => tc.task_id === item.id) : []
+      }));
+      activeTaskId.value = todoTasks.value[0].id;
+    }
+    
+    // Add fake logs to show it's loaded
+    progressLogs.value = ["已加载历史研究记录", `主题：${form.topic}`];
+    
+  } catch (err) {
+    console.error("加载历史详情失败", err);
+    error.value = "加载历史详情失败: " + err;
+  } finally {
+    loadingHistory.value = false;
+  }
 };
 
 onBeforeUnmount(() => {

@@ -503,6 +503,21 @@ class DeepResearchAgent:
         if note_path:
             payload["note_path"] = str(note_path)
 
+        if self.config.notes_workspace and note_id:
+            try:
+                history_path = Path(self.config.notes_workspace) / f"history_{note_id}.json"
+                history_data = {
+                    "topic": state.research_topic,
+                    "report_markdown": report,
+                    "todo_items": [self._serialize_task(task) for task in state.todo_items],
+                    "tool_calls": self._tool_tracker.as_dicts(),
+                }
+                import json
+                with open(history_path, "w", encoding="utf-8") as f:
+                    json.dump(history_data, f, ensure_ascii=False, indent=2)
+            except Exception as e:
+                logger.error("Failed to persist history state: %s", e)
+
         return payload
 
     def _find_existing_report_note_id(self, state: SummaryState) -> str | None:

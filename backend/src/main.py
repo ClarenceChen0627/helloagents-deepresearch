@@ -172,6 +172,132 @@ def create_app() -> FastAPI:
             },
         )
 
+    @app.get("/history")
+    def get_history_list() -> dict[str, Any]:
+        """Fetch the list of historical research sessions."""
+        config = Configuration.from_env()
+        if not config.notes_workspace:
+            return {"history": []}
+            
+        import json
+        from pathlib import Path
+        index_path = Path(config.notes_workspace) / "notes_index.json"
+        
+        if not index_path.exists():
+            return {"history": []}
+            
+        try:
+            with open(index_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                
+            history_list = []
+            for note in data.get("notes", []):
+                if note.get("type") == "conclusion":
+                    history_list.append({
+                        "id": note.get("id"),
+                        "title": note.get("title", "").replace("研究报告：", "").strip(),
+                        "created_at": note.get("created_at")
+                    })
+            
+            # Sort by creation time descending
+            history_list.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+            return {"history": history_list}
+        except Exception as exc:
+            logger.error("Failed to read history index: %s", exc)
+            raise HTTPException(status_code=500, detail="Failed to read history")
+            
+    @app.get("/history/{note_id}")
+    def get_history_detail(note_id: str) -> dict[str, Any]:
+        """Fetch the full details of a specific historical research session."""
+        config = Configuration.from_env()
+        if not config.notes_workspace:
+            raise HTTPException(status_code=404, detail="Notes workspace not configured")
+            
+        import json
+        from pathlib import Path
+        workspace = Path(config.notes_workspace)
+        
+        # Try to load the full structured history first
+        history_path = workspace / f"history_{note_id}.json"
+        if history_path.exists():
+            try:
+                with open(history_path, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception as exc:
+                logger.error("Failed to read history file %s: %s", history_path, exc)
+                
+        # Graceful degradation: If rich history json doesn't exist, read the markdown report
+        # and try to reconstruct the todo_items from adjacent task_state notes in the index.
+        report_path = workspace / f"{note_id}.md"
+        report_markdown = ""
+        if report_path.exists():
+            with open(report_path, "r", encoding="utf-8") as f:
+                report_markdown = f.read()
+                
+        # Reconstruct todo_items from notes_index.json
+        todo_items = []
+        topic = "历史研究日志"
+        try:
+            index_path = workspace / "notes_index.json"
+            if index_path.exists():
+                with open(index_path, "r", encoding="utf-8") as f:
+                    index_data = json.load(f)
+                
+                notes_list = index_data.get("notes", [])
+                
+                # Find the index of this conclusion note
+                target_idx = -1
+                for i, note in enumerate(notes_list):
+                    if note.get("id") == note_id:
+                        target_idx = i
+                        topic = note.get("title", "历史研究记录").replace("研究报告：", "").strip()
+                        break
+                        
+                if target_idx != -1:
+                    # Look backwards for task_state notes
+                    for i in range(target_idx - 1, -1, -1):
+                        prev_note = notes_list[i]
+                        if prev_note.get("type") == "conclusion":
+                            break # Reached previous session
+                        if prev_note.get("type") == "task_state":
+                            t_id = prev_note.get("id")
+                            t_title = prev_note.get("title", "")
+                            t_path = workspace / f"{t_id}.md"
+                            t_content = ""
+                            if t_path.exists():
+                                with open(t_path, "r", encoding="utf-8") as f:
+                                    # Skip frontmatter
+                                    lines = f.readlines()
+                                    start = 0
+                                    if len(lines) > 0 and lines[0].strip() == "---":
+                                        start = 1
+                                        while start < len(lines) and lines[start].strip() != "---":
+                                            start += 1
+                                        start += 1
+                                    t_content = "".join(lines[start:]).strip()
+                                
+                            todo_items.insert(0, {
+                                "id": len(todo_items) + 1,
+                                "title": t_title,
+                                "status": "completed",
+                                "summary": t_content,
+                                "note_id": t_id,
+                                "note_path": str(t_path)
+                            })
+        except Exception as e:
+            logger.error("Failed to reconstruct legacy history: %s", e)
+
+        import re
+        if report_markdown:
+            report_markdown = re.sub(r"^---[\s\S]+?---\n+", "", report_markdown).strip()
+
+        return {
+            "topic": topic,
+            "report_markdown": report_markdown,
+            "todo_items": todo_items,
+            "tool_calls": []
+        }
+
     return app
 
 

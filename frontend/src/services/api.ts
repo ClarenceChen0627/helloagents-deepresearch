@@ -15,6 +15,19 @@ export interface StreamOptions {
   signal?: AbortSignal;
 }
 
+export interface HistoryItem {
+  id: string;
+  title: string;
+  created_at?: string;
+}
+
+export interface HistoryDetail {
+  topic: string;
+  report_markdown?: string;
+  todo_items: any[];
+  tool_calls: any[];
+}
+
 export async function runResearchStream(
   payload: ResearchRequest,
   onEvent: (event: ResearchStreamEvent) => void,
@@ -93,4 +106,21 @@ export async function runResearchStream(
       break;
     }
   }
+}
+
+export async function fetchHistoryList(): Promise<HistoryItem[]> {
+  const response = await fetch(`${baseURL}/history`);
+  if (!response.ok) {
+    throw new Error(`获取历史记录失败，状态码：${response.status}`);
+  }
+  const data = await response.json();
+  return data.history || [];
+}
+
+export async function fetchHistoryDetail(id: string): Promise<HistoryDetail> {
+  const response = await fetch(`${baseURL}/history/${id}`);
+  if (!response.ok) {
+    throw new Error(`获取历史详情失败，状态码：${response.status}`);
+  }
+  return await response.json();
 }
