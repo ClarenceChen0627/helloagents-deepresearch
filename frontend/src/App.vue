@@ -200,6 +200,24 @@
             </button>
             <button
               v-if="planDraftReady"
+              class="secondary-btn"
+              type="button"
+              :disabled="!canUndoPlan"
+              @click="undoPlanEdit"
+            >
+              撤回上一步
+            </button>
+            <button
+              v-if="planDraftReady"
+              class="secondary-btn"
+              type="button"
+              :disabled="!canRedoPlan"
+              @click="redoPlanEdit"
+            >
+              恢复重做
+            </button>
+            <button
+              v-if="planDraftReady"
               class="submit submit-inline"
               type="button"
               @click="executePlan"
@@ -448,7 +466,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, reactive, ref } from "vue";
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 
 import {
   generateResearchPlan,
@@ -525,6 +543,8 @@ const todoTasks = ref<TodoTaskView[]>([]);
 const activeTaskId = ref<number | null>(null);
 const reportMarkdown = ref("");
 const planDraftReady = ref(false);
+const planHistory = ref<PlannedTaskPayload[][]>([]);
+const planFuture = ref<PlannedTaskPayload[][]>([]);
 
 const summaryHighlight = ref(false);
 const sourcesHighlight = ref(false);
@@ -532,6 +552,7 @@ const reportHighlight = ref(false);
 const toolHighlight = ref(false);
 
 let currentController: AbortController | null = null;
+let isRestoringPlan = false;
 
 const searchOptions = [
   "advanced",
@@ -579,6 +600,12 @@ const statusMeta = computed(() => {
 });
 
 const totalTasks = computed(() => todoTasks.value.length);
+const canUndoPlan = computed(
+  () => planDraftReady.value && planHistory.value.length > 1
+);
+const canRedoPlan = computed(
+  () => planDraftReady.value && planFuture.value.length > 0
+);
 const completedTasks = computed(() =>
   todoTasks.value.filter((task) => task.status === "completed").length
 );
@@ -798,6 +825,7 @@ function resetWorkflowState() {
   reportMarkdown.value = "";
   progressLogs.value = [];
   planDraftReady.value = false;
+  resetPlanHistory();
   summaryHighlight.value = false;
   sourcesHighlight.value = false;
   reportHighlight.value = false;
@@ -863,6 +891,56 @@ function createTaskView(
 function setTaskList(items: TaskPayloadLike[]) {
   todoTasks.value = items.map((item, index) => createTaskView(item, index));
   activeTaskId.value = todoTasks.value.length ? todoTasks.value[0].id : null;
+}
+
+function capturePlanSnapshot(tasks: TodoTaskView[] = todoTasks.value): PlannedTaskPayload[] {
+  return tasks.map((task) => ({
+    title: task.title,
+    intent: task.intent,
+    query: task.query
+  }));
+}
+
+function resetPlanHistory() {
+  planHistory.value = [];
+  planFuture.value = [];
+}
+
+function initializePlanHistory() {
+  if (!planDraftReady.value) {
+    return;
+  }
+  planHistory.value = [capturePlanSnapshot()];
+  planFuture.value = [];
+}
+
+function restorePlanSnapshot(snapshot: PlannedTaskPayload[]) {
+  const currentIndex = activeTaskId.value
+    ? todoTasks.value.findIndex((task) => task.id === activeTaskId.value)
+    : 0;
+
+  isRestoringPlan = true;
+  setTaskList(
+    snapshot.map((task, index) => ({
+      id: index + 1,
+      title: task.title,
+      intent: task.intent,
+      query: task.query,
+      status: "pending"
+    }))
+  );
+
+  if (todoTasks.value.length) {
+    const boundedIndex = Math.min(
+      Math.max(currentIndex, 0),
+      todoTasks.value.length - 1
+    );
+    activeTaskId.value = todoTasks.value[boundedIndex].id;
+  }
+
+  queueMicrotask(() => {
+    isRestoringPlan = false;
+  });
 }
 
 function createEmptyTask(): TodoTaskView {
@@ -945,6 +1023,30 @@ function movePlanTask(taskId: number, direction: -1 | 1) {
   todoTasks.value = updated;
 }
 
+function undoPlanEdit() {
+  if (planHistory.value.length <= 1) {
+    return;
+  }
+
+  const currentSnapshot = planHistory.value[planHistory.value.length - 1];
+  const previousSnapshot = planHistory.value[planHistory.value.length - 2];
+
+  planHistory.value = planHistory.value.slice(0, -1);
+  planFuture.value = [currentSnapshot, ...planFuture.value];
+  restorePlanSnapshot(previousSnapshot);
+}
+
+function redoPlanEdit() {
+  if (!planFuture.value.length) {
+    return;
+  }
+
+  const [nextSnapshot, ...remainingSnapshots] = planFuture.value;
+  planFuture.value = remainingSnapshots;
+  planHistory.value = [...planHistory.value, nextSnapshot];
+  restorePlanSnapshot(nextSnapshot);
+}
+
 function buildPlanPayload(): PlannedTaskPayload[] {
   return todoTasks.value.map((task, index) => ({
     title: task.title.trim() || `任务${index + 1}`,
@@ -1002,6 +1104,7 @@ const preparePlan = async () => {
     }
 
     planDraftReady.value = true;
+    initializePlanHistory();
     progressLogs.value.push("已生成研究计划，请检查后确认执行");
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
@@ -1039,6 +1142,7 @@ const executePlan = async () => {
   loading.value = true;
   error.value = "";
   planDraftReady.value = false;
+  resetPlanHistory();
   reportMarkdown.value = "";
   progressLogs.value = ["已确认研究计划，开始执行"];
   logsCollapsed.value = false;
@@ -1647,6 +1751,33 @@ const loadHistoryDetail = async (id: string) => {
     loadingHistory.value = false;
   }
 };
+
+watch(
+  todoTasks,
+  () => {
+    if (!planDraftReady.value || isRestoringPlan) {
+      return;
+    }
+
+    const snapshot = capturePlanSnapshot();
+    const previousSnapshot = planHistory.value[planHistory.value.length - 1];
+    const currentSignature = JSON.stringify(snapshot);
+    const previousSignature = previousSnapshot
+      ? JSON.stringify(previousSnapshot)
+      : "";
+
+    if (currentSignature === previousSignature) {
+      return;
+    }
+
+    planHistory.value = [...planHistory.value, snapshot];
+    if (planHistory.value.length > 100) {
+      planHistory.value = planHistory.value.slice(-100);
+    }
+    planFuture.value = [];
+  },
+  { deep: true }
+);
 
 onBeforeUnmount(() => {
   if (currentController) {
