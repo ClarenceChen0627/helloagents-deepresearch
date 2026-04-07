@@ -470,6 +470,8 @@
 
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import DOMPurify from "dompurify";
+import { marked } from "marked";
 
 import {
   generateResearchPlan,
@@ -480,6 +482,11 @@ import {
   type HistoryItem,
   type PlannedTaskPayload
 } from "./services/api";
+
+marked.use({
+  gfm: true,
+  breaks: true
+});
 
 interface SourceItem {
   title: string;
@@ -635,33 +642,6 @@ const renderedTaskSummaryHtml = computed(() =>
 );
 const renderedReportHtml = computed(() => renderMarkdown(reportMarkdown.value));
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function renderInlineMarkdown(value: string): string {
-  let html = escapeHtml(value);
-
-  html = html.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
-  html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
-  html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
-  html = html.replace(
-    /(https?:\/\/[^\s<]+)/g,
-    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
-  );
-
-  return html;
-}
-
 function renderMarkdown(value: string): string {
   const normalized = value.replace(/\r\n?/g, "\n").trim();
 
@@ -669,142 +649,8 @@ function renderMarkdown(value: string): string {
     return "";
   }
 
-  const lines = normalized.split("\n");
-  const blocks: string[] = [];
-  let paragraphLines: string[] = [];
-  let listType: "ul" | "ol" | null = null;
-  let listItems: string[] = [];
-  let inCodeBlock = false;
-  let codeBlockLanguage = "";
-  let codeBlockLines: string[] = [];
-
-  const flushParagraph = () => {
-    if (!paragraphLines.length) {
-      return;
-    }
-
-    const content = paragraphLines.join(" ").trim();
-    if (content) {
-      blocks.push(`<p>${renderInlineMarkdown(content)}</p>`);
-    }
-    paragraphLines = [];
-  };
-
-  const flushList = () => {
-    if (!listType || !listItems.length) {
-      listType = null;
-      listItems = [];
-      return;
-    }
-
-    const renderedItems = listItems
-      .map((item) => `<li>${renderInlineMarkdown(item)}</li>`)
-      .join("");
-    blocks.push(`<${listType}>${renderedItems}</${listType}>`);
-    listType = null;
-    listItems = [];
-  };
-
-  const flushCodeBlock = () => {
-    const languageClass = codeBlockLanguage
-      ? ` class="language-${escapeHtml(codeBlockLanguage)}"`
-      : "";
-    blocks.push(
-      `<pre class="markdown-code"><code${languageClass}>${escapeHtml(codeBlockLines.join("\n"))}</code></pre>`
-    );
-    inCodeBlock = false;
-    codeBlockLanguage = "";
-    codeBlockLines = [];
-  };
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-
-    if (inCodeBlock) {
-      if (trimmed.startsWith("```")) {
-        flushCodeBlock();
-      } else {
-        codeBlockLines.push(line);
-      }
-      continue;
-    }
-
-    if (trimmed.startsWith("```")) {
-      flushParagraph();
-      flushList();
-      inCodeBlock = true;
-      codeBlockLanguage = trimmed.slice(3).trim();
-      continue;
-    }
-
-    if (!trimmed) {
-      flushParagraph();
-      flushList();
-      continue;
-    }
-
-    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
-    if (headingMatch) {
-      flushParagraph();
-      flushList();
-      const level = headingMatch[1].length;
-      blocks.push(
-        `<h${level}>${renderInlineMarkdown(headingMatch[2].trim())}</h${level}>`
-      );
-      continue;
-    }
-
-    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
-      flushParagraph();
-      flushList();
-      blocks.push("<hr />");
-      continue;
-    }
-
-    const quoteMatch = trimmed.match(/^>\s?(.*)$/);
-    if (quoteMatch) {
-      flushParagraph();
-      flushList();
-      blocks.push(
-        `<blockquote><p>${renderInlineMarkdown(quoteMatch[1].trim())}</p></blockquote>`
-      );
-      continue;
-    }
-
-    const unorderedListMatch = trimmed.match(/^[-*+]\s+(.*)$/);
-    if (unorderedListMatch) {
-      flushParagraph();
-      if (listType && listType !== "ul") {
-        flushList();
-      }
-      listType = "ul";
-      listItems.push(unorderedListMatch[1].trim());
-      continue;
-    }
-
-    const orderedListMatch = trimmed.match(/^\d+\.\s+(.*)$/);
-    if (orderedListMatch) {
-      flushParagraph();
-      if (listType && listType !== "ol") {
-        flushList();
-      }
-      listType = "ol";
-      listItems.push(orderedListMatch[1].trim());
-      continue;
-    }
-
-    flushList();
-    paragraphLines.push(trimmed);
-  }
-
-  flushParagraph();
-  flushList();
-
-  if (inCodeBlock) {
-    flushCodeBlock();
-  }
-
-  return blocks.join("");
+  const renderedHtml = marked.parse(normalized) as string;
+  return DOMPurify.sanitize(renderedHtml);
 }
 
 const pulse = (flag: typeof summaryHighlight) => {
