@@ -397,7 +397,10 @@
               :class="{ 'block-highlight': summaryHighlight }"
             >
               <h3>任务总结</h3>
-              <pre class="block-pre">{{ currentTaskSummary || "暂无可用信息" }}</pre>
+              <div
+                class="markdown-preview markdown-preview-compact"
+                v-html="renderedTaskSummaryHtml"
+              ></div>
             </section>
 
             <section
@@ -457,7 +460,7 @@
           :class="{ 'block-highlight': reportHighlight }"
         >
           <h3>最终报告</h3>
-          <pre class="block-pre">{{ reportMarkdown }}</pre>
+          <div class="markdown-preview" v-html="renderedReportHtml"></div>
         </div>
       </section>
 
@@ -627,6 +630,182 @@ const currentTaskNotePath = computed(() => currentTask.value?.notePath ?? "");
 const currentTaskToolCalls = computed(
   () => currentTask.value?.toolCalls ?? []
 );
+const renderedTaskSummaryHtml = computed(() =>
+  renderMarkdown(currentTaskSummary.value || "暂无可用信息")
+);
+const renderedReportHtml = computed(() => renderMarkdown(reportMarkdown.value));
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function renderInlineMarkdown(value: string): string {
+  let html = escapeHtml(value);
+
+  html = html.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+  html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  html = html.replace(
+    /(https?:\/\/[^\s<]+)/g,
+    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+  );
+
+  return html;
+}
+
+function renderMarkdown(value: string): string {
+  const normalized = value.replace(/\r\n?/g, "\n").trim();
+
+  if (!normalized) {
+    return "";
+  }
+
+  const lines = normalized.split("\n");
+  const blocks: string[] = [];
+  let paragraphLines: string[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let listItems: string[] = [];
+  let inCodeBlock = false;
+  let codeBlockLanguage = "";
+  let codeBlockLines: string[] = [];
+
+  const flushParagraph = () => {
+    if (!paragraphLines.length) {
+      return;
+    }
+
+    const content = paragraphLines.join(" ").trim();
+    if (content) {
+      blocks.push(`<p>${renderInlineMarkdown(content)}</p>`);
+    }
+    paragraphLines = [];
+  };
+
+  const flushList = () => {
+    if (!listType || !listItems.length) {
+      listType = null;
+      listItems = [];
+      return;
+    }
+
+    const renderedItems = listItems
+      .map((item) => `<li>${renderInlineMarkdown(item)}</li>`)
+      .join("");
+    blocks.push(`<${listType}>${renderedItems}</${listType}>`);
+    listType = null;
+    listItems = [];
+  };
+
+  const flushCodeBlock = () => {
+    const languageClass = codeBlockLanguage
+      ? ` class="language-${escapeHtml(codeBlockLanguage)}"`
+      : "";
+    blocks.push(
+      `<pre class="markdown-code"><code${languageClass}>${escapeHtml(codeBlockLines.join("\n"))}</code></pre>`
+    );
+    inCodeBlock = false;
+    codeBlockLanguage = "";
+    codeBlockLines = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (inCodeBlock) {
+      if (trimmed.startsWith("```")) {
+        flushCodeBlock();
+      } else {
+        codeBlockLines.push(line);
+      }
+      continue;
+    }
+
+    if (trimmed.startsWith("```")) {
+      flushParagraph();
+      flushList();
+      inCodeBlock = true;
+      codeBlockLanguage = trimmed.slice(3).trim();
+      continue;
+    }
+
+    if (!trimmed) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      flushParagraph();
+      flushList();
+      const level = headingMatch[1].length;
+      blocks.push(
+        `<h${level}>${renderInlineMarkdown(headingMatch[2].trim())}</h${level}>`
+      );
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      flushParagraph();
+      flushList();
+      blocks.push("<hr />");
+      continue;
+    }
+
+    const quoteMatch = trimmed.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      flushParagraph();
+      flushList();
+      blocks.push(
+        `<blockquote><p>${renderInlineMarkdown(quoteMatch[1].trim())}</p></blockquote>`
+      );
+      continue;
+    }
+
+    const unorderedListMatch = trimmed.match(/^[-*+]\s+(.*)$/);
+    if (unorderedListMatch) {
+      flushParagraph();
+      if (listType && listType !== "ul") {
+        flushList();
+      }
+      listType = "ul";
+      listItems.push(unorderedListMatch[1].trim());
+      continue;
+    }
+
+    const orderedListMatch = trimmed.match(/^\d+\.\s+(.*)$/);
+    if (orderedListMatch) {
+      flushParagraph();
+      if (listType && listType !== "ol") {
+        flushList();
+      }
+      listType = "ol";
+      listItems.push(orderedListMatch[1].trim());
+      continue;
+    }
+
+    flushList();
+    paragraphLines.push(trimmed);
+  }
+
+  flushParagraph();
+  flushList();
+
+  if (inCodeBlock) {
+    flushCodeBlock();
+  }
+
+  return blocks.join("");
+}
 
 const pulse = (flag: typeof summaryHighlight) => {
   flag.value = false;
@@ -2546,6 +2725,146 @@ select:focus {
   font-size: 18px;
   font-weight: 600;
   color: #1f2937;
+}
+
+.markdown-preview {
+  color: #1f2937;
+  background: rgba(248, 250, 252, 0.9);
+  padding: 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  overflow: auto;
+  max-height: 420px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(129, 140, 248, 0.6) rgba(226, 232, 240, 0.7);
+  line-height: 1.75;
+}
+
+.markdown-preview::-webkit-scrollbar {
+  width: 6px;
+}
+
+.markdown-preview::-webkit-scrollbar-track {
+  background: rgba(226, 232, 240, 0.7);
+  border-radius: 999px;
+}
+
+.markdown-preview::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(99, 102, 241, 0.75), rgba(59, 130, 246, 0.65));
+  border-radius: 999px;
+}
+
+.markdown-preview::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(79, 70, 229, 0.8), rgba(37, 99, 235, 0.75));
+}
+
+.markdown-preview :deep(*) {
+  max-width: 100%;
+}
+
+.markdown-preview :deep(h1),
+.markdown-preview :deep(h2),
+.markdown-preview :deep(h3),
+.markdown-preview :deep(h4),
+.markdown-preview :deep(h5),
+.markdown-preview :deep(h6) {
+  margin: 1.35em 0 0.6em;
+  line-height: 1.3;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.markdown-preview :deep(h1) {
+  margin-top: 0;
+  font-size: 2rem;
+}
+
+.markdown-preview :deep(h2) {
+  font-size: 1.6rem;
+}
+
+.markdown-preview :deep(h3) {
+  font-size: 1.3rem;
+}
+
+.markdown-preview :deep(h4) {
+  font-size: 1.1rem;
+}
+
+.markdown-preview :deep(p),
+.markdown-preview :deep(ul),
+.markdown-preview :deep(ol),
+.markdown-preview :deep(blockquote),
+.markdown-preview :deep(pre),
+.markdown-preview :deep(hr) {
+  margin: 0 0 1em;
+}
+
+.markdown-preview :deep(ul),
+.markdown-preview :deep(ol) {
+  padding-left: 1.5em;
+}
+
+.markdown-preview :deep(li + li) {
+  margin-top: 0.35em;
+}
+
+.markdown-preview :deep(a) {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.markdown-preview :deep(a:hover) {
+  text-decoration: underline;
+}
+
+.markdown-preview :deep(strong) {
+  font-weight: 700;
+}
+
+.markdown-preview :deep(em) {
+  font-style: italic;
+}
+
+.markdown-preview :deep(code) {
+  font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.92em;
+  background: rgba(226, 232, 240, 0.8);
+  padding: 0.15em 0.4em;
+  border-radius: 6px;
+}
+
+.markdown-preview :deep(.markdown-code) {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 16px;
+  border-radius: 12px;
+  overflow: auto;
+}
+
+.markdown-preview :deep(.markdown-code code) {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  border-radius: 0;
+}
+
+.markdown-preview :deep(blockquote) {
+  padding: 0.1em 0 0.1em 1em;
+  border-left: 4px solid rgba(59, 130, 246, 0.45);
+  color: #475569;
+  background: rgba(255, 255, 255, 0.55);
+  border-radius: 0 10px 10px 0;
+}
+
+.markdown-preview :deep(hr) {
+  border: none;
+  border-top: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.markdown-preview-compact {
+  max-height: 360px;
 }
 
 .block-pre {
