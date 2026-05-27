@@ -1,44 +1,65 @@
 # helloagents-deepresearch-backend
-项目后端服务，用于helloagents深度研究相关功能。
 
-（1）启动后端
-# 1. 进入后端目录
-cd helloagents-deepresearch/backend
+Backend service for the HelloAgents Deep Research application.
 
-# 2. 安装依赖
-# 方式1：使用uv（推荐，更快的Python包管理器）
+[中文版说明](../docs/backend/README-zh.md)
+
+## Responsibilities
+
+- Expose FastAPI endpoints for research planning and execution
+- Orchestrate HelloAgents-based research workflows
+- Stream task progress and tool events to the frontend
+- Persist generated notes and historical research records locally
+
+## Setup
+
+```bash
+cd backend
 uv sync
-
-# 方式2：使用pip
-pip install -e .
-
-# 3. 配置环境变量
 cp .env.example .env
+```
 
-# 4. 编辑.env文件，填入你的API密钥
-# 使用你喜欢的编辑器打开.env文件
-# 至少需要配置：
-# - LLM_PROVIDER（如 openai、deepseek、qwen）
-# - LLM_API_KEY（你的LLM API密钥）
-# - SEARCH_API（如 duckduckgo、tavily）
+Edit `.env` and configure at least:
 
-# 5. 启动后端
-# 方式1：使用uv（推荐，更快的Python包管理器）
+- `LLM_PROVIDER`
+- `LLM_MODEL_ID`
+- `LLM_API_KEY`
+- `LLM_BASE_URL`
+- `SEARCH_API`
+
+## Run
+
+Recommended:
+
+```bash
 uv run python src/main.py
+```
 
-# 方式2：使用python
+Alternative:
+
+```bash
 python src/main.py
+```
 
-（2）启动前端
-打开一个新的终端窗口：
-# 1. 进入前端目录
-cd helloagents-deepresearch/frontend
+The backend runs at `http://localhost:8000` by default.
 
-# 2. 安装依赖
+## API
+
+- `GET /healthz`
+- `POST /research/plan`
+- `POST /research`
+- `POST /research/stream`
+- `GET /history`
+- `GET /history/{note_id}`
+
+## Frontend
+
+Start the frontend in a separate terminal:
+
+```bash
+cd ../frontend
 npm install
-
-# 3. 启动前端
 npm run dev
+```
 
-# 4. 访问网页
-http://localhost:5174/
+Open `http://localhost:5174`.
