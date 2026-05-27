@@ -40,6 +40,8 @@ Desktop.ini
 *.swo
 
 # Project specific
+# Local-only notes and drafts
+local-notes/
 backend/.env
 backend/notes/
 frontend/.env.local
